@@ -1,0 +1,7 @@
+# T-12 · Discover advertised endpoints
+
+- The first CLI test failed because `lslr --format json` was unregistered. It now lists `/` with one reachable endpoint in a bootstrap list. The hierarchical case also failed before the parser handled group and weight metadata.
+- Real ZooKeeper 3.10.0 tests opened a single-participant session and a participant/observer ensemble. A trace at Kazoo's protocol boundary observed the synchronization and configuration reply before Kazoo received the complete advertised reconnect set. The test bootstrapped through the participant alone.
+- A real ZooKeeper configuration znode with a restricted read ACL caused a non-zero exit with a configuration diagnostic. Controlled protocol replies covered empty, malformed, incomplete, legacy, and invalid UTF-8 data. Each failure preserved the bootstrap addresses and left stdout empty.
+- The CLI requires a readable ZooKeeper 3.5+ dynamic configuration with a usable plaintext client endpoint for each participant and observer. Optional role, multiple quorum addresses, port-only client endpoints, and bracketed IPs are covered at the protocol boundary. [ZooKeeper dynamic configuration documentation](https://zookeeper.apache.org/doc/r3.10.0/admin-ops/dynamic-reconfiguration/)
+- The focused suite passed all 11 tests. `uv run pytest` passed all 13 tests with no skips. `uv run ruff check`, `uv run ruff format --check`, and `uv run ty check` passed.
