@@ -1,0 +1,7 @@
+# T-14 · Manage standalone ZooKeeper
+
+- The readiness test first failed because the extensionless scripts were absent. After implementation it started an isolated ZooKeeper 3.10.0 instance from a dotenv in the caller's working directory and immediately listed its znodes through the CLI.
+- Script tests verified environment, working-directory, and home precedence, shutdown of the selected instance while an unrelated instance stayed reachable, and recovery of exact persistent znode data after a stop and restart. Multiple or nonlocal endpoints were rejected by both scripts.
+- The start script opens a real ZooKeeper session and checks the advertised participant against the managed configuration before reporting success. Managed instances keep endpoint-specific data, logs and process state. A lock serializes lifecycle operations, and stop verifies JVM ownership before signaling the process.
+- Default-port and actual system-file coverage run in the disposable Linux verification environment. The startup and shutdown commands are documented in the README.
+- The host suite passed 153 tests with four variants reserved for the isolated container because the host's default port was occupied or the test needed a disposable `/etc`. The two executable shell wrappers passed `sh -n`, and Ruff lint, Ruff format and ty checks passed. A manual start, list and stop also succeeded through IPv6 loopback with spaces in the runtime path.
