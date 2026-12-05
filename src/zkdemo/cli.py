@@ -10,7 +10,7 @@ from kazoo.client import KazooClient
 from kazoo.exceptions import KazooException
 
 from zkdemo.children import absolute_path, list_children
-from zkdemo.client import run_client
+from zkdemo.client import DEFAULT_DELAY, parse_delay, run_client
 from zkdemo.zookeeper import (
     DEFAULT_HOSTS,
     DEFAULT_TIMEOUT,
@@ -41,6 +41,7 @@ def main() -> None:
     )
     endpoint_client.add_argument("--cluster", required=True)
     endpoint_client.add_argument("--file", required=True, type=Path)
+    endpoint_client.add_argument("--delay", type=parse_delay, default=DEFAULT_DELAY)
     endpoint_client.set_defaults(run=run_client)
     args = parser.parse_args()
 
