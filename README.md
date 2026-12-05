@@ -114,13 +114,6 @@ file with:
 cat .zookeeper/demo.endpoints
 ```
 
-## Interactive walkthrough
-
-[`DEMO.md`](DEMO.md) contains a complete multi-terminal walkthrough covering
-registration, endpoint rendering, duplicate and invalid input, atomic file
-replacement, ZooKeeper shutdown and recovery, and the distinction between the
-standalone development instance and a production ensemble.
-
 ## Development checks
 
 ```console
