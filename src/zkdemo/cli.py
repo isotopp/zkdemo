@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from kazoo.client import KazooClient
-from kazoo.exceptions import KazooException
+from kazoo.exceptions import KazooException, NoNodeError
 
 from zkdemo.children import absolute_path, list_children
 from zkdemo.client import run_client
@@ -22,6 +22,14 @@ from zkdemo.zookeeper import (
 
 def list_tree(client: KazooClient, args: argparse.Namespace) -> None:
     list_recursive(client, args.format)
+
+
+def read_data(client: KazooClient, args: argparse.Namespace) -> None:
+    try:
+        data, _ = client.get(args.path)
+    except NoNodeError as exc:
+        raise ValueError(f"znode does not exist: {args.path}") from exc
+    sys.stdout.buffer.write(data)
 
 
 def main() -> None:
@@ -43,6 +51,9 @@ def main() -> None:
     endpoint_client.add_argument("--cluster", required=True)
     endpoint_client.add_argument("--file", required=True, type=Path)
     endpoint_client.set_defaults(run=run_client)
+    cat = commands.add_parser("cat", help="read raw znode data")
+    cat.add_argument("path", type=absolute_path)
+    cat.set_defaults(run=read_data)
     args = parser.parse_args()
 
     try:
