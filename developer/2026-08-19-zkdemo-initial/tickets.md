@@ -367,3 +367,4 @@ verify the same CLI defaults and required options as with no configuration file.
 | T-03 | Complete, merged checks passed | `00ec7a8` |
 | T-08 | Complete, merged checks passed | `240a5ee` |
 | T-06 | Complete, merged checks passed | `1a40c8e` |
+| T-09 | Complete, merged checks passed | `979b951` |
