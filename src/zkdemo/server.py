@@ -9,15 +9,6 @@ from types import FrameType
 from kazoo.client import KazooClient
 from kazoo.exceptions import NodeExistsError
 
-from zkdemo.paths import path_component
-
-
-def _path_argument(value: str) -> str:
-    try:
-        return path_component(value)
-    except ValueError as exc:
-        raise argparse.ArgumentTypeError(str(exc)) from exc
-
 
 def _endpoint_argument(value: str) -> bytes:
     data = os.fsencode(value)
@@ -27,12 +18,8 @@ def _endpoint_argument(value: str) -> bytes:
 
 
 def configure_server_parser(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument(
-        "--cluster", required=True, type=_path_argument, help="cluster name"
-    )
-    parser.add_argument(
-        "--name", required=True, type=_path_argument, help="member name"
-    )
+    parser.add_argument("--cluster", help="cluster name")
+    parser.add_argument("--name", help="member name")
     parser.add_argument(
         "--endpoint",
         required=True,

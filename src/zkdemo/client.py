@@ -1,7 +1,6 @@
 """Publish a cluster membership snapshot to a local endpoint file."""
 
 import argparse
-import math
 import os
 import random
 from collections.abc import Callable
@@ -11,20 +10,6 @@ from threading import TIMEOUT_MAX, Event
 from kazoo.client import KazooClient
 from kazoo.exceptions import NoNodeError
 from kazoo.protocol.states import WatchedEvent
-
-DEFAULT_DELAY = 3.0
-
-
-def parse_delay(raw: str) -> float:
-    try:
-        delay = float(raw)
-    except ValueError:
-        raise argparse.ArgumentTypeError(
-            "must be a finite non-negative number"
-        ) from None
-    if not math.isfinite(delay) or delay < 0:
-        raise argparse.ArgumentTypeError("must be a finite non-negative number")
-    return delay
 
 
 def cluster_snapshot(
@@ -82,10 +67,6 @@ def watch_cluster(
 
 
 def run_client(client: KazooClient, args: argparse.Namespace) -> None:
-    if args.cluster in {"", ".", ".."} or any(
-        character in args.cluster for character in "/\r\n\0"
-    ):
-        raise ValueError("--cluster must be a valid single ZooKeeper path component")
     target: Path = args.file
     try:
         target.parent.mkdir(parents=True, exist_ok=True)

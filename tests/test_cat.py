@@ -8,9 +8,9 @@ from conftest import free_ports
 from kazoo.client import KazooClient
 
 
-def cat(hosts: str, path: str) -> subprocess.CompletedProcess[bytes]:
+def cat(hosts: str, path: str, *options: str) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(
-        [Path(sys.executable).with_name("zktest"), "cat", path],
+        [Path(sys.executable).with_name("zktest"), *options, "cat", path],
         env=os.environ | {"ZKTEST_HOSTS": hosts},
         capture_output=True,
         timeout=15,
@@ -47,7 +47,7 @@ def test_invalid_or_missing_path_has_no_stdout(
 
 def test_unavailable_endpoint_has_no_stdout() -> None:
     port = free_ports(0)[0]
-    result = cat(f"127.0.0.1:{port}", "/")
+    result = cat(f"127.0.0.1:{port}", "/", "--timeout", "0.3")
     assert result.returncode != 0
     assert result.stdout == b""
     assert b"could not connect to ZooKeeper" in result.stderr
