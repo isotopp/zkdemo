@@ -9,7 +9,7 @@ from pathlib import Path
 from threading import TIMEOUT_MAX, Event
 
 from kazoo.client import KazooClient
-from kazoo.exceptions import NoNodeError
+from kazoo.exceptions import ConnectionLoss, NoNodeError, SessionExpiredError
 from kazoo.protocol.states import WatchedEvent
 
 DEFAULT_DELAY = 3.0
@@ -68,17 +68,30 @@ def watch_cluster(
     def notify(_event: WatchedEvent) -> None:
         changed.set()
 
+    def on_state(_state: str) -> None:
+        changed.set()
+
+    client.add_listener(on_state)
     initial = True
-    while True:
-        changed.clear()
-        snapshot = cluster_snapshot(client, cluster, notify)
-        if snapshot is None or changed.is_set():
-            continue
-        if not initial and changed.wait(min(random.uniform(0, delay), TIMEOUT_MAX)):
-            continue
-        publish_snapshot(target, snapshot)
-        initial = False
-        changed.wait()
+    try:
+        while True:
+            changed.clear()
+            if not client.connected:
+                changed.wait()
+                continue
+            try:
+                snapshot = cluster_snapshot(client, cluster, notify)
+            except ConnectionLoss, SessionExpiredError:
+                continue
+            if snapshot is None or changed.is_set():
+                continue
+            if not initial and changed.wait(min(random.uniform(0, delay), TIMEOUT_MAX)):
+                continue
+            publish_snapshot(target, snapshot)
+            initial = False
+            changed.wait()
+    finally:
+        client.remove_listener(on_state)
 
 
 def run_client(client: KazooClient, args: argparse.Namespace) -> None:
