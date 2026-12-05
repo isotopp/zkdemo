@@ -9,7 +9,7 @@ from kazoo.client import KazooClient
 from kazoo.exceptions import KazooException, NoNodeError
 
 from zkdemo.children import absolute_path, list_children
-from zkdemo.client import run_client
+from zkdemo.client import DEFAULT_DELAY, parse_delay, run_client
 from zkdemo.listing import list_recursive
 from zkdemo.server import configure_server_parser
 from zkdemo.zookeeper import (
@@ -50,6 +50,7 @@ def main() -> None:
     )
     endpoint_client.add_argument("--cluster", required=True)
     endpoint_client.add_argument("--file", required=True, type=Path)
+    endpoint_client.add_argument("--delay", type=parse_delay, default=DEFAULT_DELAY)
     endpoint_client.set_defaults(run=run_client)
     cat = commands.add_parser("cat", help="read raw znode data")
     cat.add_argument("path", type=absolute_path)

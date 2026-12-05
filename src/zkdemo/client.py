@@ -1,24 +1,48 @@
 """Publish a cluster membership snapshot to a local endpoint file."""
 
 import argparse
+import math
 import os
+import random
+from collections.abc import Callable
 from pathlib import Path
-from threading import Event
+from threading import TIMEOUT_MAX, Event
 
 from kazoo.client import KazooClient
 from kazoo.exceptions import NoNodeError
+from kazoo.protocol.states import WatchedEvent
+
+DEFAULT_DELAY = 3.0
 
 
-def cluster_snapshot(client: KazooClient, cluster: str) -> bytes:
+def parse_delay(raw: str) -> float:
     try:
-        children = client.get_children(cluster)
+        delay = float(raw)
+    except ValueError:
+        raise argparse.ArgumentTypeError(
+            "must be a finite non-negative number"
+        ) from None
+    if not math.isfinite(delay) or delay < 0:
+        raise argparse.ArgumentTypeError("must be a finite non-negative number")
+    return delay
+
+
+def cluster_snapshot(
+    client: KazooClient, cluster: str, watch: Callable[[WatchedEvent], None]
+) -> bytes | None:
+    try:
+        children = client.get_children(cluster, watch=watch)
     except NoNodeError:
         raise ValueError(f"cluster {cluster!r} does not exist") from None
 
     lines = []
     for name in sorted(children):
         member = f"{cluster}/{name}"
-        endpoint, _ = client.get(member)
+        try:
+            endpoint, _ = client.get(member, watch=watch)
+        except NoNodeError:
+            # The membership changed after the child list was read.
+            return None
         if b"\n" in endpoint or b"\0" in endpoint:
             raise ValueError(f"member {member!r} contains LF or NUL in its endpoint")
         lines.append(endpoint + b" # " + name.encode("utf-8") + b"\n")
@@ -36,6 +60,27 @@ def publish_snapshot(target: Path, snapshot: bytes) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def watch_cluster(
+    client: KazooClient, cluster: str, target: Path, delay: float
+) -> None:
+    changed = Event()
+
+    def notify(_event: WatchedEvent) -> None:
+        changed.set()
+
+    initial = True
+    while True:
+        changed.clear()
+        snapshot = cluster_snapshot(client, cluster, notify)
+        if snapshot is None or changed.is_set():
+            continue
+        if not initial and changed.wait(min(random.uniform(0, delay), TIMEOUT_MAX)):
+            continue
+        publish_snapshot(target, snapshot)
+        initial = False
+        changed.wait()
+
+
 def run_client(client: KazooClient, args: argparse.Namespace) -> None:
     if args.cluster in {"", ".", ".."} or any(
         character in args.cluster for character in "/\r\n\0"
@@ -44,10 +89,8 @@ def run_client(client: KazooClient, args: argparse.Namespace) -> None:
     target: Path = args.file
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
-        publish_snapshot(target, cluster_snapshot(client, f"/{args.cluster}"))
-    except OSError as exc:
-        raise ValueError(f"could not publish endpoint file {target}: {exc}") from exc
-    try:
-        Event().wait()
+        watch_cluster(client, f"/{args.cluster}", target, args.delay)
     except KeyboardInterrupt:
         return
+    except OSError as exc:
+        raise ValueError(f"could not publish endpoint file {target}: {exc}") from exc
