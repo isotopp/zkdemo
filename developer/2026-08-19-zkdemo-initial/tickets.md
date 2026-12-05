@@ -365,3 +365,4 @@ verify the same CLI defaults and required options as with no configuration file.
 | T-05 | Complete, merged checks passed | `54cfb95` |
 | T-04 | Complete, merged checks passed, including port 2181 in Linux | `2757ad3` |
 | T-03 | Complete, merged checks passed | `00ec7a8` |
+| T-08 | Complete, merged checks passed | `240a5ee` |
