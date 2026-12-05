@@ -4,6 +4,7 @@ import re
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from ipaddress import ip_address
+from threading import TIMEOUT_MAX
 
 from kazoo.client import KazooClient
 from kazoo.exceptions import KazooException
@@ -117,7 +118,7 @@ def connected_client(hosts: str, timeout: float) -> Generator[KazooClient]:
     client = KazooClient(hosts=bootstrap)
     try:
         try:
-            client.start(timeout=timeout)
+            client.start(timeout=min(timeout, TIMEOUT_MAX))
         except (KazooException, KazooTimeoutError) as exc:
             raise ZooKeeperSetupError(
                 f"could not connect to ZooKeeper at {hosts}"

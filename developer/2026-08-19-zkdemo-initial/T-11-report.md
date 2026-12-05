@@ -1,0 +1,7 @@
+# T-11 · Resolve dotenv defaults
+
+- The first red tests showed that the CLI ignored the working-directory dotenv file and rejected the global options. Both passed after wiring the selected file and option precedence into the CLI.
+- Real CLI subprocesses exercised `cat`, `lslr`, `server`, and `client`. The live registration and file flow covered file, environment, and explicit options for every applicable setting. At the Kazoo and randomness boundaries, the tests observed the effective connection timeout and update delay. The inherited T-08 case observed the built-in `3.0` delay.
+- The first existing file supplies all file defaults. Host checks covered cwd and home lookup, incomplete-file behavior, and error messages for syntax, unreadable files, and invalid effective values. The cross-source tests covered host and port syntax, finite non-negative numbers, paths, and mandatory options. `server --endpoint` remains mandatory.
+- The opt-in `test_config_falls_through_to_real_system_path` uses a disposable container's actual `/etc/zktest.ini`. It checks cwd, home, and system in order and refuses to replace a system file that already exists. The existing default-port scenario checks the built-in host in the same isolation.
+- The host gate passed 84 focused cases and 139 cases in the full suite. The system-path and occupied default-port cases are verified separately in isolation. Ruff lint and format checks, `uv run ty check`, and `uv lock --check` passed.

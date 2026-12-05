@@ -23,7 +23,7 @@ EXPECTED_PATHS = [
 
 
 def run_lslr(
-    directory: Path, *args: str, hosts: str | None = None
+    directory: Path, *args: str, hosts: str | None = None, timeout: str | None = None
 ) -> subprocess.CompletedProcess[bytes]:
     env = {
         key: value for key, value in os.environ.items() if not key.startswith("ZKTEST_")
@@ -31,8 +31,9 @@ def run_lslr(
     env["HOME"] = str(directory)
     if hosts is not None:
         env["ZKTEST_HOSTS"] = hosts
+    options = ["--timeout", timeout] if timeout is not None else []
     return subprocess.run(
-        [Path(sys.executable).with_name("zktest"), "lslr", *args],
+        [Path(sys.executable).with_name("zktest"), *options, "lslr", *args],
         cwd=directory,
         env=env,
         capture_output=True,
@@ -126,7 +127,7 @@ def test_lslr_default_is_color_free_table_with_full_stats_when_piped(
 
 def test_lslr_unavailable_endpoint_reports_connection_error(tmp_path: Path) -> None:
     port = free_ports(0)[0]
-    result = run_lslr(tmp_path, hosts=f"127.0.0.1:{port}")
+    result = run_lslr(tmp_path, hosts=f"127.0.0.1:{port}", timeout="0.3")
 
     assert result.returncode != 0
     assert result.stdout == b""

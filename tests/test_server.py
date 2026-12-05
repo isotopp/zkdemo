@@ -24,9 +24,10 @@ def observer(zookeeper_hosts: str) -> Iterator[KazooClient]:
         client.close()
 
 
-def server_command(*args: str | bytes) -> list[str | bytes]:
+def server_command(*args: str | bytes, timeout: str | None = None) -> list[str | bytes]:
     cli = Path(sys.executable).with_name("zktest")
-    return [str(cli), "server", *args]
+    options = ["--timeout", timeout] if timeout is not None else []
+    return [str(cli), *options, "server", *args]
 
 
 @contextmanager
@@ -225,7 +226,9 @@ def test_rejects_lf_in_endpoint_data(
 def test_unavailable_zookeeper_reports_connection_failure() -> None:
     hosts = f"127.0.0.1:{free_ports(0)[0]}"
     result = subprocess.run(
-        server_command("--cluster", "offline", "--name", "a", "--endpoint", "data"),
+        server_command(
+            "--cluster", "offline", "--name", "a", "--endpoint", "data", timeout="0.3"
+        ),
         env=os.environ | {"ZKTEST_HOSTS": hosts},
         capture_output=True,
         timeout=20,
