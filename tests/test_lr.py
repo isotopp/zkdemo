@@ -70,3 +70,19 @@ def test_invalid_or_missing_path_has_a_distinct_diagnostic(
     assert result.returncode != 0
     assert diagnostic in result.stderr
     assert result.stdout == b""
+
+
+def test_text_preserves_the_full_path_to_a_childless_parent(
+    zookeeper_hosts: str,
+) -> None:
+    client = KazooClient(hosts=zookeeper_hosts)
+    client.start(timeout=5)
+    try:
+        path = client.create("/long-parent-" + "segment-" * 12 + "end", ephemeral=True)
+        result = list_children(zookeeper_hosts, path)
+        assert result.returncode == 0, result.stderr
+        assert path.encode() in result.stdout.splitlines()
+        assert b"Child" in result.stdout
+    finally:
+        client.stop()
+        client.close()

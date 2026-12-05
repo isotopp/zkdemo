@@ -83,9 +83,11 @@ def test_publishes_initial_snapshot_as_raw_sorted_lines(
     client_zookeeper.create("/initial-snapshot/zz-raw", b"legacy\xff\r")
     client_zookeeper.create("/initial-snapshot/bb-text", "host café".encode())
     client_zookeeper.create("/initial-snapshot/aa-ip", b"10.0.0.1:3306")
+    client_zookeeper.create("/initial-snapshot/mm-null", None)
     target = tmp_path / "new" / "directory" / "endpoints"
     expected = (
-        b"10.0.0.1:3306 # aa-ip\nhost caf\xc3\xa9 # bb-text\nlegacy\xff\r # zz-raw\n"
+        b"10.0.0.1:3306 # aa-ip\nhost caf\xc3\xa9 # bb-text\n"
+        b" # mm-null\nlegacy\xff\r # zz-raw\n"
     )
 
     with endpoint_client(zookeeper_hosts, "initial-snapshot", target) as process:
@@ -297,7 +299,8 @@ get_children = KazooClient.get_children
 
 
 def pause_after_read(self, path, watch=None, include_data=False):
-    children = get_children(self, path, watch=watch, include_data=include_data)
+    result = get_children(self, path, watch=watch, include_data=include_data)
+    children = result[0] if include_data else result
     if path == CLUSTER and watch is not None and not Path(ENTERED).exists():
         Path(ENTERED).write_text(",".join(children))
         deadline = time.monotonic() + 10
@@ -305,7 +308,7 @@ def pause_after_read(self, path, watch=None, include_data=False):
             if time.monotonic() > deadline:
                 raise RuntimeError("test did not release get_children")
             time.sleep(0.01)
-    return children
+    return result
 
 
 KazooClient.get_children = pause_after_read
@@ -489,4 +492,37 @@ def test_preserves_snapshot_and_reports_a_later_invalid_member_update(
     assert stdout == b""
     assert b"changed-member" in stderr
     assert byte_name in stderr
+    assert target.read_bytes() == previous
+
+
+def test_exits_if_cluster_is_recreated_during_an_outage(
+    zookeeper_hosts: str, client_zookeeper: KazooClient, tmp_path: Path
+) -> None:
+    cluster = "recreated-cluster"
+    member = f"/{cluster}/one"
+    client_zookeeper.create(f"/{cluster}")
+    client_zookeeper.create(member, b"before")
+    target = tmp_path / "endpoints"
+    previous = b"before # one\n"
+    port = int(zookeeper_hosts.rsplit(":", 1)[1])
+
+    with running_relay(port) as relay:
+        env = routed_environment(tmp_path, {port: relay})
+        with endpoint_client(
+            zookeeper_hosts, cluster, target, "--delay", "0", env=env
+        ) as process:
+            await_output(process, target, previous)
+            relay.disconnect()
+            replace = client_zookeeper.transaction()
+            replace.delete(member)
+            replace.delete(f"/{cluster}")
+            replace.create(f"/{cluster}")
+            replace.create(member, b"replacement")
+            assert replace.commit() == [True, True, f"/{cluster}", member]
+            relay.resume()
+            stdout, stderr = process.communicate(timeout=5)
+            assert process.returncode != 0
+
+    assert stdout == b""
+    assert b"cluster '/recreated-cluster' was deleted and replaced" in stderr
     assert target.read_bytes() == previous

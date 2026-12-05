@@ -27,8 +27,10 @@ def list_children(client: KazooClient, args: argparse.Namespace) -> None:
         print(json.dumps({"path": args.path, "children": children}))
         return
 
-    table = Table(title=Text(args.path))
+    table = Table()
     table.add_column("Child")
     for child in children:
         table.add_row(Text(child))
-    Console(color_system=None).print(table)
+    console = Console(color_system=None)
+    console.print(Text(args.path), soft_wrap=True)
+    console.print(table)

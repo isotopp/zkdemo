@@ -35,7 +35,7 @@ def read_data(client: KazooClient, args: argparse.Namespace) -> None:
         data, _ = client.get(args.path)
     except NoNodeError as exc:
         raise ValueError(f"znode does not exist: {args.path}") from exc
-    sys.stdout.buffer.write(data)
+    sys.stdout.buffer.write(data or b"")
 
 
 def main() -> None:

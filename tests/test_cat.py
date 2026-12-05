@@ -17,15 +17,15 @@ def cat(hosts: str, path: str, *options: str) -> subprocess.CompletedProcess[byt
     )
 
 
-@pytest.mark.parametrize("data", [b"raw\0\xff\n", b""])
-def test_writes_exact_znode_bytes(zookeeper_hosts: str, data: bytes) -> None:
+@pytest.mark.parametrize("data", [b"raw\0\xff\n", b"", None])
+def test_writes_exact_znode_bytes(zookeeper_hosts: str, data: bytes | None) -> None:
     client = KazooClient(hosts=zookeeper_hosts)
     client.start(timeout=5)
     try:
         path = client.create("/cat", data, sequence=True, ephemeral=True)
         result = cat(zookeeper_hosts, path)
         assert result.returncode == 0, result.stderr
-        assert result.stdout == data
+        assert result.stdout == (data or b"")
         assert result.stderr == b""
     finally:
         client.stop()
