@@ -80,7 +80,9 @@ def main() -> None:
         parser.error(str(exc))
 
     try:
-        with connected_client(hosts, timeout) as client:
+        with connected_client(
+            hosts, timeout, follow_config=args.command in {"server", "client"}
+        ) as client:
             args.run(client, args)
     except (ValueError, ZooKeeperSetupError, KazooException) as exc:
         print(f"zktest: {exc}", file=sys.stderr)
