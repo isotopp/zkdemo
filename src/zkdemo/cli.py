@@ -8,6 +8,7 @@ import sys
 from kazoo.client import KazooClient
 from kazoo.exceptions import KazooException
 
+from zkdemo.children import absolute_path, list_children
 from zkdemo.zookeeper import (
     DEFAULT_HOSTS,
     DEFAULT_TIMEOUT,
@@ -29,6 +30,10 @@ def main() -> None:
     lslr = commands.add_parser("lslr", help="list the ZooKeeper tree")
     lslr.add_argument("--format", choices=("json",), default="json")
     lslr.set_defaults(run=list_root)
+    lr = commands.add_parser("lr", help="list a znode's children")
+    lr.add_argument("path", type=absolute_path)
+    lr.add_argument("--format", choices=("text", "json"), default="text")
+    lr.set_defaults(run=list_children)
     args = parser.parse_args()
 
     try:
