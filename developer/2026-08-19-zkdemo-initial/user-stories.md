@@ -28,7 +28,8 @@ Acceptance criteria:
 - Values already present in the process environment are not overwritten by
   values from a file. An explicit command-line option takes precedence over
   the process environment or loaded file, which in turn takes precedence over
-  a built-in default.
+  a built-in default. `--hosts` and `--timeout` are global options supplied
+  before the subcommand.
 - `ZKTEST_HOSTS` is a comma-separated list of ZooKeeper client endpoints,
   such as `zk1.example:2181,zk2.example:2181,zk3.example:2181`. These endpoints
   are bootstrap hints: the client tries them until it establishes a session,
@@ -61,7 +62,8 @@ Acceptance criteria:
 - Finding no configuration file is not an error. If the selected file exists
   but cannot be read, contains invalid dotenv syntax, or contains an invalid
   value used by the command, `zktest` exits non-zero with a diagnostic that
-  names the file and setting.
+  names the file and setting when available. Resolve precedence before
+  validating the setting values used by the active command.
 - The repository contains a fully commented `sample.env` documenting every
   supported setting, the lookup order, and the precedence rules. Users can
   copy it to one of the lookup locations and uncomment the settings they need.
@@ -106,7 +108,7 @@ Acceptance criteria:
   `scripts/stop-zookeeper` stops the instance the start script manages.
 - Both scripts use the dotenv lookup and environment precedence defined above.
   With the default configuration, `zktest` connects to the managed server at
-  `127.0.0.1:2181`.
+  `127.0.0.1:2181`. The scripts accept a single local `ZKTEST_HOSTS` endpoint.
 - The start script reports success only once the server accepts ZooKeeper
   client connections.
 - Stopping the server preserves its data so persistent znodes remain available
@@ -223,8 +225,8 @@ Acceptance criteria:
 - The command creates the cluster znode, `/bpdb` in the example, when it does
   not already exist. It uses an atomic create and treats an “already exists”
   result as success only for this persistent parent znode.
-- It creates `/bpdb/bpdb17` as an ephemeral znode, with `10.1.1.1:3306` as
-  its UTF-8 data.
+- It creates `/bpdb/bpdb17` as an ephemeral znode, with the bytes of
+  `10.1.1.1:3306` as its data.
 - The command remains in the foreground while its ZooKeeper session is live.
   On process exit, ZooKeeper automatically removes the ephemeral member znode.
 - After a confirmed ZooKeeper session expiration, the command establishes a new
@@ -235,10 +237,10 @@ Acceptance criteria:
   overwrite an endpoint or terminate the existing server registration.
 - Cluster and member names must be valid single ZooKeeper path components and
   must not contain carriage-return or newline characters.
-- The endpoint is opaque application data. The command stores it exactly as
-  supplied and performs no endpoint syntax validation, except that it rejects
-  carriage-return and newline characters to preserve one output line per
-  member.
+- The usual endpoint form is `<ip address>:<port number>` and the expected
+  encoding is UTF-8. ZooKeeper stores opaque bytes. The command preserves
+  those bytes and validates only that they contain neither LF (`0x0A`) nor NUL
+  (`0x00`).
 - A missing ZooKeeper server or a ZooKeeper connection failure produces a clear
   non-zero error.
 
@@ -246,7 +248,7 @@ Definition of done (tests)
 
 - Start two `server` processes with distinct names in the same absent cluster.
   Verify that both register successfully, the parent is persistent, and each
-  member has a nonzero ephemeral owner and the exact UTF-8 bytes supplied as
+  member has a nonzero ephemeral owner and the exact bytes supplied as
   its endpoint. Verify the commands remain running while their sessions are
   live. Exit one process and verify that its member disappears while the
   parent and the other member remain.
@@ -256,9 +258,11 @@ Definition of done (tests)
 - Interrupt connectivity briefly and verify that the process resumes with the
   same ephemeral owner. Force session expiration in a separate case and
   verify that the same process restores its endpoint under a new owner.
-- Verify that an opaque endpoint with spaces and non-ASCII text is stored
-  byte-for-byte as UTF-8. Check that invalid cluster and member path components
-  and carriage returns or newlines in any of the three arguments are rejected.
+- Verify that an opaque endpoint with spaces and non-ASCII bytes is stored
+  byte-for-byte. Where the platform supports byte-valued process arguments,
+  include a byte sequence that is invalid UTF-8. Check that an endpoint with LF
+  is rejected and that invalid cluster and member path components, including
+  names with CR or LF, are rejected.
 - Run against an unavailable server and verify a non-zero exit and a clear
   connection diagnostic.
 
@@ -294,7 +298,8 @@ Acceptance criteria:
   jitter delay and performs a complete rescan after reconnecting.
 - The render reads every current direct child of the cluster, fetches its data,
   sorts output by member name, and writes one `<endpoint> # <name>` line per
-  member.
+  member, terminated by LF. It copies endpoint bytes verbatim, without
+  decoding them or attaching a media type or character set to the file.
 - Each render writes to `<outfile>.<pid>` in the same directory and atomically
   replaces `<outfile>` with `rename(2)`, so readers never observe a partial
   list. An existing output file is a valid replacement target.
@@ -306,15 +311,17 @@ Acceptance criteria:
   transient ZooKeeper connection loss.
 - If the cluster is deleted after startup, the command exits with a clear
   diagnostic and leaves its most recently rendered output file in place.
-- Malformed member data is reported clearly.
+- Member data containing LF or NUL produces a clear diagnostic identifying
+  the member. Preserve the last complete file if one exists.
 
 Definition of done (tests)
 
 - Start `client` with a populated cluster and a target in a missing parent
   directory. Verify that it creates the directory and renders the initial
   snapshot without waiting for a membership change. Verify exact line format
-  and sorting by member name. Repeat with an empty cluster and with a target
-  file that already exists.
+  and sorting by member name. Compare the output bytes with fixture data
+  containing an endpoint with non-ASCII text and one with invalid UTF-8 bytes.
+  Repeat with an empty cluster and with a target file that already exists.
 - Add, remove, and update members in successive rounds. Verify that each
   round eventually appears in the file, including another data update to the
   same member and the removal of the final member.
@@ -330,5 +337,6 @@ Definition of done (tests)
   successful render. Verify a non-zero exit and a clear diagnostic in both
   cases, and verify that the last rendered file survives the second case.
 - Verify that a negative, non-finite, or non-numeric delay fails with a clear
-  diagnostic. Supply malformed member data through ZooKeeper and verify that
-  the client reports it clearly.
+  diagnostic. Supply member data containing LF and NUL in separate cases
+  through ZooKeeper. Verify that each diagnostic identifies the member and
+  any previously rendered file stays byte-for-byte intact.
