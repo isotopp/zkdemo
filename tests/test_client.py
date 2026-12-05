@@ -1,6 +1,7 @@
 """Initial endpoint file rendering through the installed command."""
 
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -9,7 +10,9 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
+from conftest import running_zookeeper
 from kazoo.client import KazooClient
+from relay_fixture import routed_environment, running_relay
 
 
 @pytest.fixture
@@ -351,3 +354,139 @@ def test_readers_see_only_complete_snapshots_during_replacement(
             else:
                 pytest.fail("the replacement did not become visible")
             previous = expected
+
+
+def test_rescans_after_disconnect_during_a_membership_read(tmp_path: Path) -> None:
+    cluster = "reconnect-snapshot"
+    with running_zookeeper(tmp_path / "server") as instance:
+        port = int(instance.hosts.rsplit(":", 1)[1])
+        with running_relay(port) as relay:
+            environment = routed_environment(tmp_path, {port: relay})
+            hook = tmp_path / "sitecustomize.py"
+            ready = tmp_path / "ready"
+            release = tmp_path / "release"
+            submitted = tmp_path / "submitted"
+            target = tmp_path / "endpoints"
+            with hook.open("a", encoding="utf-8") as script:
+                script.write(
+                    f"CLUSTER = {f'/{cluster}'!r}\n"
+                    f"READY = {str(ready)!r}\n"
+                    f"RELEASE = {str(release)!r}\n"
+                    f"SUBMITTED = {str(submitted)!r}\n"
+                    """
+import time
+from pathlib import Path
+
+from kazoo.client import KazooClient
+
+get_children = KazooClient.get_children
+scans = 0
+
+
+def pause_during_second_scan(self, path, watch=None, include_data=False):
+    global scans
+    if path == CLUSTER and watch is not None:
+        scans += 1
+        if scans == 2:
+            Path(READY).write_bytes(b"ready")
+            deadline = time.monotonic() + 10
+            while not Path(RELEASE).exists():
+                if time.monotonic() > deadline:
+                    raise RuntimeError("test did not release get_children")
+                time.sleep(0.01)
+            result = self.get_children_async(path, watch, include_data)
+            Path(SUBMITTED).write_bytes(b"submitted")
+            return result.get()
+    return get_children(self, path, watch=watch, include_data=include_data)
+
+
+KazooClient.get_children = pause_during_second_scan
+"""
+                )
+            zk = KazooClient(hosts=instance.hosts)
+            try:
+                zk.start(timeout=5)
+                zk.create(f"/{cluster}")
+                zk.create(f"/{cluster}/before", b"before")
+                with endpoint_client(
+                    instance.hosts, cluster, target, "--delay", "0", env=environment
+                ) as process:
+                    await_output(process, target, b"before # before\n")
+                    zk.set(f"/{cluster}/before", b"trigger rescan")
+                    await_output(process, ready, b"ready")
+
+                    # Prevent a ZooKeeper response until the relay has cut the
+                    # real connection with a get_children request in flight.
+                    instance.process.send_signal(signal.SIGSTOP)
+                    try:
+                        release.touch()
+                        await_output(process, submitted, b"submitted")
+                        relay.disconnect()
+                    finally:
+                        instance.process.send_signal(signal.SIGCONT)
+
+                    zk.delete(f"/{cluster}/before")
+                    zk.create(f"/{cluster}/after", b"offline update")
+                    assert target.read_bytes() == b"before # before\n"
+                    relay.resume()
+                    await_output(process, target, b"offline update # after\n")
+
+                    zk.set(f"/{cluster}/after", b"subsequent change")
+                    await_output(process, target, b"subsequent change # after\n")
+                    zk.delete(f"/{cluster}/after")
+                    await_output(process, target, b"")
+            finally:
+                zk.stop()
+                zk.close()
+
+
+def test_preserves_snapshot_and_reports_a_deleted_cluster(
+    zookeeper_hosts: str, client_zookeeper: KazooClient, tmp_path: Path
+) -> None:
+    cluster = "delete-after-start"
+    client_zookeeper.create(f"/{cluster}")
+    client_zookeeper.create(f"/{cluster}/one", b"before")
+    target = tmp_path / "endpoints"
+    previous = b"before # one\n"
+
+    with endpoint_client(zookeeper_hosts, cluster, target, "--delay", "0") as process:
+        await_output(process, target, previous)
+        delete_cluster = client_zookeeper.transaction()
+        delete_cluster.delete(f"/{cluster}/one")
+        delete_cluster.delete(f"/{cluster}")
+        assert delete_cluster.commit() == [True, True]
+        stdout, stderr = process.communicate(timeout=5)
+        assert process.returncode != 0
+
+    assert stdout == b""
+    assert b"cluster '/delete-after-start' does not exist" in stderr
+    assert target.read_bytes() == previous
+
+
+@pytest.mark.parametrize(
+    ("invalid", "byte_name"), [(b"line\nfeed", b"LF"), (b"n\0ul", b"NUL")]
+)
+def test_preserves_snapshot_and_reports_a_later_invalid_member_update(
+    zookeeper_hosts: str,
+    client_zookeeper: KazooClient,
+    tmp_path: Path,
+    invalid: bytes,
+    byte_name: bytes,
+) -> None:
+    cluster = f"invalid-after-start-{byte_name.decode().lower()}"
+    member = f"/{cluster}/changed-member"
+    client_zookeeper.create(f"/{cluster}")
+    client_zookeeper.create(member, b"before")
+    target = tmp_path / "endpoints"
+    previous = b"before # changed-member\n"
+
+    with endpoint_client(zookeeper_hosts, cluster, target, "--delay", "0") as process:
+        await_output(process, target, previous)
+        client_zookeeper.set(member, invalid)
+        stdout, stderr = process.communicate(timeout=5)
+        assert process.returncode != 0
+
+    assert stdout == b""
+    assert b"changed-member" in stderr
+    assert byte_name in stderr
+    assert target.read_bytes() == previous
