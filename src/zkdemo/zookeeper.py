@@ -1,15 +1,16 @@
 """Connect to ZooKeeper and discover its advertised client endpoints."""
 
+import logging
 import re
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from ipaddress import ip_address
-from threading import TIMEOUT_MAX
+from threading import TIMEOUT_MAX, Event, Thread
 
 from kazoo.client import KazooClient
-from kazoo.exceptions import KazooException
+from kazoo.exceptions import ConnectionLoss, KazooException, SessionExpiredError
 from kazoo.handlers.threading import KazooTimeoutError
-from kazoo.protocol.states import WatchedEvent
+from kazoo.protocol.states import KazooState, WatchedEvent
 
 from zkdemo.endpoints import (
     HOST,
@@ -22,6 +23,7 @@ from zkdemo.endpoints import (
 DEFAULT_HOSTS = "127.0.0.1:2181"
 DEFAULT_TIMEOUT = 10.0
 CONFIG_PATH = "/zookeeper/config"
+logger = logging.getLogger(__name__)
 
 
 class ZooKeeperSetupError(Exception):
@@ -112,10 +114,52 @@ def discover_ensemble(
     client.set_hosts(",".join(_advertised_hosts(data)))
 
 
+def _refresh_ensemble(
+    client: KazooClient,
+    watch: Callable[[WatchedEvent], None],
+    changed: Event,
+    stopped: Event,
+) -> None:
+    while True:
+        changed.wait()
+        changed.clear()
+        if stopped.is_set():
+            return
+        if not client.connected:
+            continue
+        try:
+            discover_ensemble(client, watch=watch)
+        except ConnectionLoss, SessionExpiredError:
+            # A CONNECTED notification will trigger another synchronized read.
+            continue
+        except (KazooException, KazooTimeoutError, ValueError) as exc:
+            if not stopped.is_set():
+                logger.warning(
+                    "ZooKeeper configuration refresh at %s failed: %s",
+                    CONFIG_PATH,
+                    str(exc) or type(exc).__name__,
+                )
+
+
 @contextmanager
-def connected_client(hosts: str, timeout: float) -> Generator[KazooClient]:
+def connected_client(
+    hosts: str, timeout: float, *, follow_config: bool = False
+) -> Generator[KazooClient]:
     bootstrap = ",".join(parse_host_list(hosts))
     client = KazooClient(hosts=bootstrap)
+    changed = Event()
+    stopped = Event()
+    worker = None
+
+    def on_config_change(_event: WatchedEvent) -> None:
+        changed.set()
+
+    def on_session_state(state: str) -> None:
+        if state == KazooState.CONNECTED:
+            changed.set()
+
+    if follow_config:
+        client.add_listener(on_session_state)
     try:
         try:
             client.start(timeout=min(timeout, TIMEOUT_MAX))
@@ -124,14 +168,30 @@ def connected_client(hosts: str, timeout: float) -> Generator[KazooClient]:
                 f"could not connect to ZooKeeper at {hosts}"
             ) from exc
         try:
-            discover_ensemble(client)
+            changed.clear()
+            discover_ensemble(client, watch=on_config_change if follow_config else None)
         except (KazooException, KazooTimeoutError, ValueError) as exc:
             detail = str(exc) or type(exc).__name__
             raise ZooKeeperSetupError(
                 f"ZooKeeper configuration at {CONFIG_PATH} could not be discovered "
                 f"(requires ZooKeeper 3.5+ with advertised client endpoints): {detail}"
             ) from exc
+        if follow_config:
+            worker = Thread(
+                target=_refresh_ensemble,
+                args=(client, on_config_change, changed, stopped),
+                name="zookeeper-configuration",
+            )
+            worker.start()
         yield client
     finally:
-        client.stop()
-        client.close()
+        if follow_config:
+            client.remove_listener(on_session_state)
+            stopped.set()
+            changed.set()
+        try:
+            client.stop()
+        finally:
+            if worker is not None:
+                worker.join()
+            client.close()
