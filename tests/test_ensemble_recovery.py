@@ -9,7 +9,8 @@ from pathlib import Path
 
 import pytest
 from conftest import free_ports
-from ensemble_fixture import Ensemble, Peer, running_ensemble
+from ensemble_fixture import ADMIN_AUTH, CONFIG_PATH, Ensemble, Peer, running_ensemble
+from kazoo.security import make_digest_acl
 from relay_fixture import Relay, routed_environment, running_relay
 from test_client import await_output
 from test_server import wait_for_member
@@ -181,3 +182,107 @@ def test_foreground_command_follows_successive_reconfigurations(
                     assert (stat.ephemeralOwner != owner) is expire
                 assert process.poll() is None
                 assert dotenv.read_bytes() == config
+
+
+def test_failed_refresh_retries_without_reconnecting(tmp_path: Path) -> None:
+    trace = observe_pools(tmp_path)
+    failures = tmp_path / "failed-reads"
+    states = tmp_path / "session-states"
+    refresh_started = tmp_path / "refresh-started"
+    refresh_allowed = tmp_path / "refresh-allowed"
+    with (tmp_path / "sitecustomize.py").open("a", encoding="utf-8") as hook:
+        hook.write(
+            f"\nCONFIG_NODE = {CONFIG_PATH!r}\nFAILURES = {str(failures)!r}\n"
+            f"STATES = {str(states)!r}\n"
+            f"REFRESH_STARTED = {str(refresh_started)!r}\n"
+            f"REFRESH_ALLOWED = {str(refresh_allowed)!r}\n"
+            """
+from pathlib import Path
+from time import monotonic, sleep
+
+from kazoo.exceptions import NoAuthError
+
+
+def append(path, value):
+    with open(path, 'a', encoding='utf-8') as output:
+        output.write(str(value) + '\\n')
+
+
+real_get = KazooClient.get
+config_reads = 0
+
+
+def observe_get(self, path, *args, **kwargs):
+    global config_reads
+    if path == CONFIG_NODE:
+        config_reads += 1
+        if config_reads == 2:
+            Path(REFRESH_STARTED).touch()
+            deadline = monotonic() + 10
+            while not Path(REFRESH_ALLOWED).exists():
+                if monotonic() >= deadline:
+                    raise RuntimeError('test did not release configuration read')
+                sleep(0.01)
+    try:
+        return real_get(self, path, *args, **kwargs)
+    except NoAuthError:
+        if path == CONFIG_NODE:
+            append(FAILURES, monotonic())
+        raise
+
+
+real_start = KazooClient.start
+
+
+def observe_start(self, *args, **kwargs):
+    self.add_listener(lambda state: append(STATES, state))
+    return real_start(self, *args, **kwargs)
+
+
+KazooClient.get = observe_get
+KazooClient.start = observe_start
+"""
+        )
+    with running_ensemble(tmp_path / "ensemble") as ensemble:
+        participant, observer = ensemble.participant, ensemble.observer
+        updated = replace(observer, client_port=free_ports(0)[0])
+        environment = {
+            "PYTHONPATH": str(tmp_path),
+            "ZKTEST_HOSTS": participant.hosts,
+            "ZKTEST_CLUSTER": "refresh-retry",
+            "ZKTEST_NODE_NAME": "member",
+        }
+        admin = ensemble.admin
+        member = "/refresh-retry/member"
+        with command("server", tmp_path, environment) as process:
+            wait_for_member(admin, process, member)
+            expect_pool(trace, (participant, observer))
+            original_owner = admin.get(member)[1].ephemeralOwner
+            original_pools = trace.read_text().splitlines()
+            acl, _ = admin.get_acls(CONFIG_PATH)
+            user, password = ADMIN_AUTH[1].split(":")
+            reconfigure(ensemble, (participant, updated))
+            wait_for(refresh_started.exists, "the config watch did not fire")
+            # Revoke access after delivery of the original one-shot watch.
+            admin.set_acls(CONFIG_PATH, [make_digest_acl(user, password, all=True)])
+            refresh_allowed.touch()
+            try:
+                wait_for(
+                    lambda: (
+                        failures.exists()
+                        and len(failures.read_text().splitlines()) >= 3
+                    ),
+                    "configuration refresh did not retry the denied read",
+                )
+                first, second, third, *_ = map(float, failures.read_text().splitlines())
+                assert min(second - first, third - second) >= 0.05
+                assert trace.read_text().splitlines() == original_pools
+            finally:
+                admin.set_acls(CONFIG_PATH, acl)
+
+            expect_pool(trace, (participant, updated))
+            assert states.read_text().splitlines() == ["CONNECTED"]
+            assert admin.get(member)[1].ephemeralOwner == original_owner
+            process.terminate()
+            _, stderr = process.communicate(timeout=5)
+            assert stderr.count(b"configuration refresh") == 1

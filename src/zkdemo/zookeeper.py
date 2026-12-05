@@ -8,7 +8,7 @@ from ipaddress import ip_address
 from threading import TIMEOUT_MAX, Event, Thread
 
 from kazoo.client import KazooClient
-from kazoo.exceptions import ConnectionLoss, KazooException, SessionExpiredError
+from kazoo.exceptions import KazooException
 from kazoo.handlers.threading import KazooTimeoutError
 from kazoo.protocol.states import KazooState, WatchedEvent
 
@@ -77,6 +77,8 @@ def _advertised_hosts(data: bytes | None) -> list[str]:
     if not data:
         raise ValueError("no advertised client endpoints")
     endpoints: dict[int, str] = {}
+    group_members: set[int] = set()
+    weighted_servers: set[int] = set()
     for line in data.decode("utf-8").splitlines():
         line = line.strip()
         if not line or line.startswith("#"):
@@ -88,8 +90,11 @@ def _advertised_hosts(data: bytes | None) -> list[str]:
         if re.fullmatch(r"group\.[0-9]+", key) and re.fullmatch(
             r"[0-9]+(?::[0-9]+)*", value
         ):
+            group_members.update(map(int, value.split(":")))
             continue
-        if re.fullmatch(r"weight\.[0-9]+", key) and re.fullmatch(r"[0-9]+", value):
+        weight = re.fullmatch(r"weight\.([0-9]+)", key)
+        if weight is not None and re.fullmatch(r"[0-9]+", value):
+            weighted_servers.add(int(weight[1]))
             continue
         match = re.fullmatch(r"server\.([0-9]+)", key)
         if match is None:
@@ -103,6 +108,10 @@ def _advertised_hosts(data: bytes | None) -> list[str]:
             raise ValueError(f"{key}: {exc}") from exc
     if not endpoints:
         raise ValueError("no advertised client endpoints")
+    for field, referenced in (("group", group_members), ("weight", weighted_servers)):
+        if missing := referenced.difference(endpoints):
+            ids = ", ".join(map(str, sorted(missing)))
+            raise ValueError(f"{field} references missing server IDs: {ids}")
     return list(endpoints.values())
 
 
@@ -120,6 +129,7 @@ def _refresh_ensemble(
     changed: Event,
     stopped: Event,
 ) -> None:
+    retry_delay = 0.0
     while True:
         changed.wait()
         changed.clear()
@@ -129,16 +139,28 @@ def _refresh_ensemble(
             continue
         try:
             discover_ensemble(client, watch=watch)
-        except ConnectionLoss, SessionExpiredError:
-            # A CONNECTED notification will trigger another synchronized read.
-            continue
         except (KazooException, KazooTimeoutError, ValueError) as exc:
-            if not stopped.is_set():
+            if stopped.is_set():
+                return
+            if not client.connected:
+                # The next CONNECTED notification triggers a synchronized read.
+                continue
+            # A malformed reply already installed the watch. A read failure
+            # may have consumed the old watch without registering its replacement.
+            needs_retry = not isinstance(exc, ValueError)
+            if not retry_delay or not needs_retry:
                 logger.warning(
                     "ZooKeeper configuration refresh at %s failed: %s",
                     CONFIG_PATH,
                     str(exc) or type(exc).__name__,
                 )
+            if needs_retry:
+                retry_delay = min(max(0.25, 2 * retry_delay), 5.0)
+                if stopped.wait(retry_delay):
+                    return
+                changed.set()
+                continue
+        retry_delay = 0.0
 
 
 @contextmanager
