@@ -371,3 +371,4 @@ verify the same CLI defaults and required options as with no configuration file.
 | T-11 | Complete, merged checks passed, including the real system file in Linux | `10a5af2` |
 | T-15 | Complete, merged manual verification passed at real port 2181 in Linux | `b9aef4c` |
 | T-13 | Complete, merged checks passed | `c8ff37e` |
+| T-14 | Complete, merged checks passed, including port 2181 and the real system file in Linux | `a2ddd00` |
