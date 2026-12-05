@@ -137,6 +137,14 @@ def test_reachable_server_with_unreadable_config_fails(
             b"server.2=other:2888:3888:observer",
             b"server.2: missing plaintext client endpoint",
         ),
+        (
+            b"server.1=host:2888:3888:participant;2181\ngroup.1=1:2",
+            b"group references missing server IDs: 2",
+        ),
+        (
+            b"server.1=host:2888:3888:participant;2181\ngroup.1=1\nweight.2=1",
+            b"weight references missing server IDs: 2",
+        ),
         (b"tickTime=2000\nclientPort=2181", b"requires ZooKeeper 3.5+"),
         (b"server.1=\xff", b"codec can't decode"),
     ],
