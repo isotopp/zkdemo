@@ -93,12 +93,17 @@ class Instance:
             f"server.1=127.0.0.1:{quorum}:{election}:participant;{self.endpoint}\n",
             encoding="utf-8",
         )
-        self.configuration.write_text(
-            "tickTime=1000\ninitLimit=10\nsyncLimit=5\n"
-            "standaloneEnabled=false\nadmin.enableServer=false\n"
-            f"dataDir={data}\ndynamicConfigFile={dynamic}\n",
-            encoding="utf-8",
-        )
+        pending = self.configuration.with_suffix(".cfg.tmp")
+        try:
+            pending.write_text(
+                "tickTime=1000\ninitLimit=10\nsyncLimit=5\n"
+                "standaloneEnabled=false\nadmin.enableServer=false\n"
+                f"dataDir={data}\ndynamicConfigFile={dynamic}\n",
+                encoding="utf-8",
+            )
+            pending.replace(self.configuration)
+        finally:
+            pending.unlink(missing_ok=True)
 
     def owns_process(self, pid: int) -> bool:
         if sys.platform == "linux":
