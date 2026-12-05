@@ -364,3 +364,4 @@ verify the same CLI defaults and required options as with no configuration file.
 | T-07 | Complete, merged checks passed | `0cc6d9f` |
 | T-05 | Complete, merged checks passed | `54cfb95` |
 | T-04 | Complete, merged checks passed, including port 2181 in Linux | `2757ad3` |
+| T-03 | Complete, merged checks passed | `00ec7a8` |
