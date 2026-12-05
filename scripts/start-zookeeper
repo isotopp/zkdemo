@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+
+project=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+export ZKDEMO_RUNTIME_DIR="${ZKDEMO_RUNTIME_DIR:-$project/.zookeeper}"
+exec uv run --project "$project" python -m zkdemo.standalone start
