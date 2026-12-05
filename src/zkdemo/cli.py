@@ -4,10 +4,12 @@ import argparse
 import json
 import os
 import sys
+from pathlib import Path
 
 from kazoo.client import KazooClient
 from kazoo.exceptions import KazooException
 
+from zkdemo.client import run_client
 from zkdemo.zookeeper import (
     DEFAULT_HOSTS,
     DEFAULT_TIMEOUT,
@@ -29,6 +31,12 @@ def main() -> None:
     lslr = commands.add_parser("lslr", help="list the ZooKeeper tree")
     lslr.add_argument("--format", choices=("json",), default="json")
     lslr.set_defaults(run=list_root)
+    endpoint_client = commands.add_parser(
+        "client", help="publish a cluster endpoint file"
+    )
+    endpoint_client.add_argument("--cluster", required=True)
+    endpoint_client.add_argument("--file", required=True, type=Path)
+    endpoint_client.set_defaults(run=run_client)
     args = parser.parse_args()
 
     try:
