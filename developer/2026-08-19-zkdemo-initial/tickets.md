@@ -39,8 +39,8 @@ flowchart TB
 
 Approved plan for rebuilding from the revised user stories. This plan was
 prepared against `67f7b38`.
-Record the epic integration branch and its actual starting commit here when
-implementation starts. Commit the approved plan before dispatching tickets.
+Integration branch: `codex/zkdemo-initial`.
+Starting commit: `c49737ed4ee340405f8f79d20315f95c2b9dd038`.
 
 ## Story references
 
