@@ -368,3 +368,5 @@ verify the same CLI defaults and required options as with no configuration file.
 | T-08 | Complete, merged checks passed | `240a5ee` |
 | T-06 | Complete, merged checks passed | `1a40c8e` |
 | T-09 | Complete, merged checks passed | `979b951` |
+| T-11 | Complete, merged checks passed, including the real system file in Linux | `10a5af2` |
+| T-15 | Complete, merged manual verification passed at real port 2181 in Linux | `b9aef4c` |
