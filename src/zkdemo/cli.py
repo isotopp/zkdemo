@@ -6,7 +6,7 @@ import os
 import sys
 
 from kazoo.client import KazooClient
-from kazoo.exceptions import KazooException
+from kazoo.exceptions import KazooException, NoNodeError
 
 from zkdemo.children import absolute_path, list_children
 from zkdemo.zookeeper import (
@@ -22,6 +22,14 @@ def list_root(client: KazooClient, _args: argparse.Namespace) -> None:
         print(json.dumps([{"path": "/"}]))
 
 
+def read_data(client: KazooClient, args: argparse.Namespace) -> None:
+    try:
+        data, _ = client.get(args.path)
+    except NoNodeError as exc:
+        raise ValueError(f"znode does not exist: {args.path}") from exc
+    sys.stdout.buffer.write(data)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         prog="zktest", description="Inspect ZooKeeper and manage service endpoints."
@@ -34,6 +42,9 @@ def main() -> None:
     lr.add_argument("path", type=absolute_path)
     lr.add_argument("--format", choices=("text", "json"), default="text")
     lr.set_defaults(run=list_children)
+    cat = commands.add_parser("cat", help="read raw znode data")
+    cat.add_argument("path", type=absolute_path)
+    cat.set_defaults(run=read_data)
     args = parser.parse_args()
 
     try:
