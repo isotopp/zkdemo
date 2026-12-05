@@ -353,3 +353,9 @@ verify the same CLI defaults and required options as with no configuration file.
   `scripts/start-zookeeper` and `scripts/stop-zookeeper`.
 - Historical IDs with matching outcomes were retained. T-01 and T-10 remain
   retired. T-16 establishes the fresh implementation and fixture baseline.
+
+## Integration status
+
+| Ticket | Status | Merge commit |
+| --- | --- | --- |
+| T-16 | Complete, merged checks passed | `489f56d` |
