@@ -216,3 +216,33 @@ def test_system_file_fallback_starts_and_stops(local: LocalWorkspace) -> None:
         assert_port_closed(hosts)
     finally:
         system.unlink()
+
+
+def test_start_can_retry_after_interrupted_config_write(
+    local: LocalWorkspace, tmp_path: Path
+) -> None:
+    hook = tmp_path / "fault"
+    hook.mkdir()
+    (hook / "sitecustomize.py").write_text(
+        """
+from pathlib import Path
+
+write_text = Path.write_text
+
+def interrupted_write(path, data, *args, **kwargs):
+    if path.name in {"zoo.cfg", "zoo.cfg.tmp"}:
+        write_text(path, data[:16], *args, **kwargs)
+        raise OSError("simulated interrupted configuration write")
+    return write_text(path, data, *args, **kwargs)
+
+Path.write_text = interrupted_write
+""",
+        encoding="utf-8",
+    )
+    hosts = f"127.0.0.1:{free_ports(0)[0]}"
+    failed = local.manage("start", ZKTEST_HOSTS=hosts, PYTHONPATH=str(hook))
+    assert failed.returncode != 0
+    assert b"simulated interrupted configuration write" in failed.stderr
+
+    with started(local, ZKTEST_HOSTS=hosts):
+        assert_ok(local.cli("lslr", ZKTEST_HOSTS=hosts))

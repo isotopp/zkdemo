@@ -444,7 +444,7 @@ def test_config_falls_through_to_real_system_path(
         with stream:
             stream.write(
                 f'# System defaults\n\nZKTEST_HOSTS = "{zookeeper_hosts}"\n'
-                "ZKTEST_CLUSTER = 'from-system' # system cluster\n"
+                "ZKTEST_CLUSTER = 'system-lookup-system' # system cluster\n"
                 "ZKTEST_FILE = 'system endpoints'\n"
             )
         for path, source in (
@@ -455,7 +455,7 @@ def test_config_falls_through_to_real_system_path(
                 path,
                 {
                     "ZKTEST_HOSTS": zookeeper_hosts,
-                    "ZKTEST_CLUSTER": f"from-{source}",
+                    "ZKTEST_CLUSTER": f"system-lookup-{source}",
                     "ZKTEST_FILE": f"{source} endpoints",
                 },
             )
@@ -468,7 +468,7 @@ def test_config_falls_through_to_real_system_path(
                 (system, "system"),
             )
             for path, source in sources:
-                root = f"/from-{source}"
+                root = f"/system-lookup-{source}"
                 client.create(root)
                 client.create(f"{root}/one", source.encode(), ephemeral=True)
                 target = workspace.cwd / f"{source} endpoints"

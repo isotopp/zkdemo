@@ -14,6 +14,21 @@ from kazoo.client import KazooClient
 from kazoo.handlers.threading import KazooTimeoutError
 
 
+@pytest.fixture(autouse=True)
+def isolate_cli_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Start ordinary CLI invocations with disposable configuration."""
+    cwd = tmp_path / "default-execution" / "cwd"
+    home = cwd.with_name("home")
+    cwd.mkdir(parents=True)
+    home.mkdir()
+    (cwd / ".env").write_text("# Isolated CLI defaults\n", encoding="utf-8")
+    monkeypatch.chdir(cwd)
+    monkeypatch.setenv("HOME", str(home))
+    for setting in tuple(os.environ):
+        if setting.startswith("ZKTEST_"):
+            monkeypatch.delenv(setting)
+
+
 def zookeeper_executable() -> str:
     if home := os.environ.get("ZOOKEEPER_HOME"):
         candidate = Path(home) / "bin" / "zkServer.sh"
