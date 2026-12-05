@@ -7,7 +7,8 @@ from threading import Event
 from types import FrameType
 
 from kazoo.client import KazooClient
-from kazoo.exceptions import NodeExistsError
+from kazoo.exceptions import ConnectionLoss, NodeExistsError, SessionExpiredError
+from kazoo.protocol.states import KazooState
 
 from zkdemo.paths import path_component
 
@@ -46,25 +47,52 @@ def _interrupt(_signum: int, _frame: FrameType | None) -> None:
     raise KeyboardInterrupt
 
 
+def _register(client: KazooClient, cluster: str, member: str, endpoint: bytes) -> None:
+    try:
+        client.create(cluster)
+    except NodeExistsError as exc:
+        parent = client.exists(cluster)
+        if parent is None or parent.ephemeralOwner != 0:
+            raise ValueError(f"cluster {cluster} must be a persistent znode") from exc
+    try:
+        client.create(member, endpoint, ephemeral=True)
+    except NodeExistsError as exc:
+        # A previous create may have committed before its response was lost.
+        current = client.exists(member)
+        session = client.client_id
+        if session is None:
+            raise ConnectionLoss() from exc
+        if current is None or current.ephemeralOwner != session[0]:
+            raise ValueError(f"server member {member} already exists") from exc
+
+
 def serve(client: KazooClient, args: argparse.Namespace) -> None:
     cluster = f"/{args.cluster}"
     member = f"{cluster}/{args.name}"
+    reconnected = Event()
+
+    def on_state(state: str) -> None:
+        if state == KazooState.CONNECTED:
+            reconnected.set()
+
     previous = signal.signal(signal.SIGTERM, _interrupt)
+    client.add_listener(on_state)
+    reconnected.set()
+    registered_session = None
     try:
-        try:
-            client.create(cluster)
-        except NodeExistsError as exc:
-            parent = client.exists(cluster)
-            if parent is None or parent.ephemeralOwner != 0:
-                raise ValueError(
-                    f"cluster {cluster} must be a persistent znode"
-                ) from exc
-        try:
-            client.create(member, args.endpoint, ephemeral=True)
-        except NodeExistsError as exc:
-            raise ValueError(f"server member {member} already exists") from exc
-        Event().wait()
+        while True:
+            reconnected.wait()
+            reconnected.clear()
+            session = client.client_id
+            if session is None or session[0] == registered_session:
+                continue
+            try:
+                _register(client, cluster, member, args.endpoint)
+            except ConnectionLoss, SessionExpiredError:
+                continue
+            registered_session = session[0]
     except KeyboardInterrupt:
         return
     finally:
+        client.remove_listener(on_state)
         signal.signal(signal.SIGTERM, previous)
