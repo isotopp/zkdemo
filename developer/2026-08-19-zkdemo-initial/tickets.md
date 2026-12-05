@@ -359,3 +359,6 @@ verify the same CLI defaults and required options as with no configuration file.
 | Ticket | Status | Merge commit |
 | --- | --- | --- |
 | T-16 | Complete, merged checks passed | `489f56d` |
+| T-12 | Complete, merged checks passed | `41afc43` |
+| T-02 | Complete, merged checks passed | `13c2161` |
+| T-07 | Complete, merged checks passed | `0cc6d9f` |
