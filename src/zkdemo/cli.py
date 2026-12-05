@@ -1,13 +1,13 @@
 """Command-line entry point for inspecting ZooKeeper."""
 
 import argparse
-import json
 import os
 import sys
 
 from kazoo.client import KazooClient
 from kazoo.exceptions import KazooException
 
+from zkdemo.listing import list_recursive
 from zkdemo.zookeeper import (
     DEFAULT_HOSTS,
     DEFAULT_TIMEOUT,
@@ -16,9 +16,8 @@ from zkdemo.zookeeper import (
 )
 
 
-def list_root(client: KazooClient, _args: argparse.Namespace) -> None:
-    if client.exists("/") is not None:
-        print(json.dumps([{"path": "/"}]))
+def list_tree(client: KazooClient, args: argparse.Namespace) -> None:
+    list_recursive(client, args.format)
 
 
 def main() -> None:
@@ -27,8 +26,8 @@ def main() -> None:
     )
     commands = parser.add_subparsers(dest="command", required=True)
     lslr = commands.add_parser("lslr", help="list the ZooKeeper tree")
-    lslr.add_argument("--format", choices=("json",), default="json")
-    lslr.set_defaults(run=list_root)
+    lslr.add_argument("--format", choices=("text", "json"), default="text")
+    lslr.set_defaults(run=list_tree)
     args = parser.parse_args()
 
     try:
