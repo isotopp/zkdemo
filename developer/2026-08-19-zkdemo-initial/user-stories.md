@@ -1,5 +1,11 @@
 # ZooKeeper inspection CLI user stories
 
+Each story is done when its tests pass through the public CLI or scripts.
+Build one behavior at a time. First show that a test fails for the expected
+reason, then make it pass and refactor with the tests green. Run the full
+suite before closing the story. Use real standalone ZooKeeper for integration
+tests. Use a real ensemble for cases that require ensemble reconfiguration.
+
 ## Load command defaults from a dotenv file
 
 As a developer, I want `uv run zktest` to load shared connection and command
@@ -60,6 +66,65 @@ Acceptance criteria:
   supported setting, the lookup order, and the precedence rules. Users can
   copy it to one of the lookup locations and uncomment the settings they need.
 
+Definition of done (tests)
+
+- In an isolated environment, give the three dotenv files distinct values.
+  Verify that the CLI uses the first existing file, does not fill missing
+  settings from later files, and falls back in the documented order as files
+  are removed. Check quoted values, comments, and blank lines in each location.
+- Supply conflicting values through CLI options, the process environment, and
+  a dotenv file. Verify their precedence through the commands' observable
+  behavior. With no file or overrides, verify the built-in host and delay
+  defaults and the errors for missing required values. Verify that `server`
+  still requires `--endpoint`.
+- Exercise the supported settings through the commands that consume them.
+  Check that invalid file values and their CLI equivalents are both rejected.
+  Cover malformed hosts, invalid delay or timeout, and invalid path components.
+- Use unreadable, malformed, and invalid-value configuration files. Verify a
+  non-zero exit and a diagnostic that identifies the file and, where
+  applicable, the offending setting.
+- Bootstrap a long-running CLI command through one reachable hint in a list.
+  Change the real ensemble's advertised endpoints and make the original
+  endpoint unavailable. Verify that the command resumes its work through the
+  updated endpoints while the dotenv file stays byte-for-byte unchanged.
+- Connect to a reachable bootstrap endpoint whose ensemble configuration is
+  unreadable, malformed, or incomplete. Verify a non-zero exit with a clear
+  configuration diagnostic.
+- Check that `sample.env` documents each supported setting, lookup order, and
+  precedence, and that copying it with its settings commented out preserves
+  the defaults.
+
+## Start and stop a standalone development ZooKeeper server
+
+As a developer, I want to start and stop a local standalone ZooKeeper server
+with repository scripts, so that I can develop and test `zktest` against a
+real ZooKeeper instance.
+
+Acceptance criteria:
+
+- `scripts/start-zookeeper` starts a single local ZooKeeper server, and
+  `scripts/stop-zookeeper` stops the instance the start script manages.
+- Both scripts use the dotenv lookup and environment precedence defined above.
+  With the default configuration, `zktest` connects to the managed server at
+  `127.0.0.1:2181`.
+- The start script reports success only once the server accepts ZooKeeper
+  client connections.
+- Stopping the server preserves its data so persistent znodes remain available
+  after a restart.
+- `zktest` integration tests use a real standalone ZooKeeper server.
+
+Definition of done (tests)
+
+- Run `scripts/start-zookeeper` with the defaults and immediately connect
+  with `uv run zktest lslr` after the script succeeds.
+- Repeat with an isolated dotenv file setting a different local client port.
+  In a separate case, override that port from the process environment. Verify
+  that `zktest` reaches the configured endpoint and that the stop script
+  stops the same instance while an independent instance stays reachable.
+- Create a persistent znode with known data, stop the managed server, and
+  verify its endpoint stops accepting ZooKeeper sessions. Restart it and
+  read the same data with `uv run zktest cat`.
+
 ## Browse the complete znode tree
 
 As a developer, I want to run `uv run zktest lslr` to see the complete znode
@@ -79,6 +144,19 @@ Acceptance criteria:
   JSON document with no table or diagnostic text on standard output.
 - It exits with a clear non-zero error when the server is unavailable.
 
+Definition of done (tests)
+
+- Populate a real local ZooKeeper server with siblings and nested children.
+  Run `lslr` twice against the unchanged tree using the default connection
+  settings. Verify that each run lists `/` and every reachable path in the
+  same depth-first order.
+- Run with the default format and with `--format json`. Verify a color-free
+  table with headers in the first case and one parseable JSON document in
+  the second. Verify the standard `Stat` fields and compare their values with
+  ZooKeeper metadata for the fixture nodes.
+- Run against an unavailable server and verify a non-zero exit and a clear
+  connection diagnostic.
+
 ## List one znode's children
 
 As a developer, I want to run `uv run zktest lr <znode-path>` to list one
@@ -95,6 +173,16 @@ Acceptance criteria:
   JSON document with no table or diagnostic text on standard output.
 - The command reports a missing znode clearly and exits non-zero.
 
+Definition of done (tests)
+
+- Create a parent with direct children and a grandchild, plus an unrelated
+  sibling. Run `lr` on the parent and verify that it identifies the parent and
+  lists exactly its direct children in the same order on repeated runs.
+- Verify that the default output is a color-free table with headers and that
+  `--format json` produces one parseable JSON document with the same result.
+- Run `lr` with a relative path and with a missing absolute path. Verify
+  a non-zero exit and the corresponding diagnostic in each case.
+
 ## Read znode data
 
 As a developer, I want to run `uv run zktest cat <znode-path>` to print the
@@ -108,6 +196,14 @@ Acceptance criteria:
   formatting or content protection.
 - Empty znode data succeeds and produces no data output.
 - A missing znode or unavailable server produces a clear non-zero error.
+
+Definition of done (tests)
+
+- Store binary data, including a NUL byte and a trailing newline. Run `cat`
+  and compare stdout byte-for-byte with the stored payload.
+- Read an empty znode and verify a zero exit status and zero stdout bytes.
+- Run `cat` with a relative path, a missing znode, and an unavailable server.
+  Verify a non-zero exit and the corresponding diagnostic in each case.
 
 ## Register an available server ephemerally
 
@@ -145,6 +241,26 @@ Acceptance criteria:
   member.
 - A missing ZooKeeper server or a ZooKeeper connection failure produces a clear
   non-zero error.
+
+Definition of done (tests)
+
+- Start two `server` processes with distinct names in the same absent cluster.
+  Verify that both register successfully, the parent is persistent, and each
+  member has a nonzero ephemeral owner and the exact UTF-8 bytes supplied as
+  its endpoint. Verify the commands remain running while their sessions are
+  live. Exit one process and verify that its member disappears while the
+  parent and the other member remain.
+- Start a second process with the same cluster and member name. Verify a
+  non-zero exit and a clear conflict diagnostic, and confirm the original
+  endpoint is still registered under its original session.
+- Interrupt connectivity briefly and verify that the process resumes with the
+  same ephemeral owner. Force session expiration in a separate case and
+  verify that the same process restores its endpoint under a new owner.
+- Verify that an opaque endpoint with spaces and non-ASCII text is stored
+  byte-for-byte as UTF-8. Check that invalid cluster and member path components
+  and carriage returns or newlines in any of the three arguments are rejected.
+- Run against an unavailable server and verify a non-zero exit and a clear
+  connection diagnostic.
 
 ## Render a cluster endpoint file after changes
 
@@ -191,3 +307,28 @@ Acceptance criteria:
 - If the cluster is deleted after startup, the command exits with a clear
   diagnostic and leaves its most recently rendered output file in place.
 - Malformed member data is reported clearly.
+
+Definition of done (tests)
+
+- Start `client` with a populated cluster and a target in a missing parent
+  directory. Verify that it creates the directory and renders the initial
+  snapshot without waiting for a membership change. Verify exact line format
+  and sorting by member name. Repeat with an empty cluster and with a target
+  file that already exists.
+- Add, remove, and update members in successive rounds. Verify that each
+  round eventually appears in the file, including another data update to the
+  same member and the removal of the final member.
+- Exercise a burst of changes while a render is pending and verify convergence
+  to the final state in a single render for that burst. Verify that readers
+  observe complete snapshots during replacement. Cover zero delay, an explicit
+  positive maximum, and the 3.0-second default without expecting a specific
+  random delay.
+- Interrupt the client's connection, change membership while it is offline,
+  and reconnect. Verify that the output converges and that later changes are
+  still reflected in the file.
+- Start with a missing cluster, then separately delete the cluster after a
+  successful render. Verify a non-zero exit and a clear diagnostic in both
+  cases, and verify that the last rendered file survives the second case.
+- Verify that a negative, non-finite, or non-numeric delay fails with a clear
+  diagnostic. Supply malformed member data through ZooKeeper and verify that
+  the client reports it clearly.
